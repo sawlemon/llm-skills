@@ -336,6 +336,56 @@ class ZcodeExtractorTests(unittest.TestCase):
         self.assertEqual(ext.snapshot(self.ws), before)
         self.assertFalse(self.ws.state.exists())
 
+    def test_confirmed_global_duplicate_requires_a_reachable_rule(self) -> None:
+        now = ext.now_ms() - 100
+        add_session(self.session_con, "s1", str(self.personal), time_updated=now)
+        add_text_turn(self.session_con, "s1", 0, "user", "I use Search on my Mac, not Safari.", now)
+        rule_line = "- Check whether the extension works in Search."
+        (self.ws.memory / "rules.md").write_text(rule_line + "\n")
+        (self.ws.memory / "browser.md").write_text(rule_line + "\n")
+        result = self.prepare()
+        run_dir = Path(result["run_dir"])
+        event = json.loads((run_dir / "normalized_sessions.jsonl").read_text())["events"][0]
+        (run_dir / "session_dispositions.jsonl").write_text(json.dumps({
+            "session_id": "s1", "status": "contributed", "note": "Browser correction.",
+        }) + "\n")
+        decision = {
+            "claim": "Check Search compatibility for Mac browser extensions.",
+            "kind": "behavioral_rule", "scope": "global", "confidence": "confirmed",
+            "disposition": "SKIPPED_DUP", "reason": "Found a relevant rule.",
+            "evidence": [{"session_id": "s1", "event_sha256": event["event_sha256"]}],
+        }
+        route = {
+            "trigger": "Will this extension work in my Mac browser?",
+            "rule_file": "docs/rules.md", "map_line": "- Rules -> docs/rules.md.",
+            "rule_line": rule_line,
+        }
+        for check, expected in (
+            (None, "requires a retrieval_check"),
+            ({**route, "rule_file": "docs/browser.md"}, "must directly point"),
+            ({**route, "map_line": "- Fabricated route to docs/rules.md."}, "match a staged AGENTS.md bullet"),
+            ({**route, "rule_line": "- Invented preference."}, "match a line in the staged rule_file"),
+            (route, ""),
+        ):
+            with self.subTest(check=check):
+                record = {**decision, "retrieval_check": check} if check else decision
+                (run_dir / "decisions.jsonl").write_text(json.dumps(record) + "\n")
+                rc, out = run_cmd(ext.cmd_validate, self.base_args(command="validate", run_id=result["run_id"]))
+                if expected:
+                    self.assertEqual(rc, 1)
+                    self.assertIn(expected, "\n".join(out["errors"]))
+                    self.assertFalse(self.ws.state.exists())
+                else:
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn(route["trigger"], (run_dir / "report.md").read_text())
+
+    def test_retrieval_check_for_a_map_rule(self) -> None:
+        line = "- Default to Search on my Mac."
+        check = {"trigger": "What browser do I use?", "rule_file": "AGENTS.md", "map_line": line, "rule_line": line}
+        payloads = {"AGENTS.md": (line + "\n").encode()}
+        self.assertIsNone(ext.validate_retrieval_check(check, payloads))
+        self.assertIn("same line twice", ext.validate_retrieval_check({**check, "rule_line": "- Use Safari."}, payloads))
+
     # ---------------------------------------------------------------- (8)
     def test_validate_rejects_bad_evidence_and_project_destination(self) -> None:
         add_session(self.session_con, "s1", str(self.personal), time_updated=ext.now_ms())

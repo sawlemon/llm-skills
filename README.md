@@ -39,14 +39,16 @@ Point a tool's system prompt at a `skills/*/SKILL.md` file to apply that behavio
   - `zcode-learning-extraction.md` — the ZCode variant: audits **ZCode** session transcripts stored in a
     local SQLite database (`~/.zcode/cli/db/db.sqlite`) and merges durable, gated, evidenced learnings
     into `~/.zcode/AGENTS.md` (capped at 100 lines) plus `~/.zcode/docs/`. Runs every 2 days via a ZCode
-    scheduled automation with `injectAgentsMd: false`. The transactional runner at
+    scheduled automation with `injectAgentsMd: false`. Confirmed defaults that keep getting missed
+    can be promoted to the always-on map. A confirmed global duplicate needs a cited lookup route
+    from the map, not just an existing mention in a reference doc. The transactional runner at
     `skills/hill-climb/scripts/zcode_learning_extractor.py` handles session discovery, evidence
     normalization, staging, validation, backup, commit, recovery, lock management, and deployment
     checking. Both SQLite databases are opened read-only; evidence is hash-pinned and bound to
     runner-controlled trusted state outside the agent-editable run directory; every live write is
     preflighted, validated, and backed up before the watermark advances. The runner is recoverable, not
     atomic. See the prompt's deployment appendix, the runner's module docstring, and
-    `tests/test_zcode_learning_extractor.py` (121 tests) for the full trust model.
+    `tests/test_zcode_learning_extractor.py` for the full trust model.
 - **`critic/`** — a read-only reviewer for completed code, websites, documents, writing, and prompts.
   Scores professional readiness out of 10 and returns only evidence-backed improvements, ordered by
   impact. It requires rendered inspection for work whose presentation or interaction affects quality and
