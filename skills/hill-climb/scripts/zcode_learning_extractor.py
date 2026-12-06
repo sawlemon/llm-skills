@@ -1141,6 +1141,36 @@ def protected_backup_paths(ws: Workspace) -> set[str]:
 # Validation
 # --------------------------------------------------------------------------
 
+def validate_retrieval_check(check: Any, payloads: dict[str, bytes]) -> str | None:
+    """Check the cited route; whether its trigger actually fits is a policy review."""
+    fields = ("trigger", "rule_file", "map_line", "rule_line")
+    if not isinstance(check, dict) or set(check) != set(fields) or any(
+        not isinstance(check[key], str) or not check[key].strip()
+        or len(check[key].splitlines()) != 1 or check[key] != check[key].rstrip()
+        for key in fields
+    ):
+        return "confirmed global SKIPPED_DUP requires a retrieval_check with four nonempty single-line fields"
+    if any(contains_secret(check[key]) for key in fields):
+        return "secret-like value in retrieval_check"
+    rule_file = check["rule_file"]
+    if not safe_relative_path(rule_file) or rule_file not in payloads or not (
+        rule_file == "AGENTS.md" or (rule_file.startswith("docs/") and not rule_file.startswith("docs/projects/"))
+    ):
+        return "retrieval_check rule_file must be the staged map or a staged global doc"
+    map_line, rule_line = check["map_line"], check["rule_line"]
+    if not map_line.startswith("- ") or map_line not in payloads.get("AGENTS.md", b"").decode("utf-8").splitlines():
+        return "retrieval_check map_line must match a staged AGENTS.md bullet"
+    if rule_file == "AGENTS.md":
+        if rule_line != map_line:
+            return "retrieval_check for a map rule must cite the same line twice"
+    else:
+        if not re.search(r"(?<![\w./-])(?:\./)?" + re.escape(rule_file) + r"(?![\w/-]|\.[\w.])", map_line):
+            return "retrieval_check map_line must directly point to the staged rule_file"
+        if rule_line not in payloads[rule_file].decode("utf-8").splitlines():
+            return "retrieval_check rule_line must match a line in the staged rule_file"
+    return None
+
+
 def validate_run(
     ws: Workspace, run_dir: Path, payloads: dict[str, bytes] | None = None,
 ) -> tuple[bool, list[str], list[str]]:
@@ -1231,7 +1261,8 @@ def validate_run(
     decision_destinations: set[str] = set()
     supporting_destinations: set[str] = set()
     has_primary_write = False
-    for record in decisions:
+    duplicate_routes: list[tuple[int, dict[str, str]]] = []
+    for index, record in enumerate(decisions, start=1):
         for key in ("claim", "kind", "scope", "confidence", "disposition", "evidence"):
             if key not in record:
                 errors.append(f"decision missing {key}")
@@ -1245,6 +1276,12 @@ def validate_run(
             errors.append(f"invalid scope: {record.get('scope')}")
         if confidence not in {"confirmed", "provisional"}:
             errors.append(f"invalid confidence: {confidence}")
+        if disposition == "SKIPPED_DUP" and confidence == "confirmed" and record.get("scope") == "global":
+            check = record.get("retrieval_check")
+            if error := validate_retrieval_check(check, payloads):
+                errors.append(f"decision {index}: {error}")
+            else:
+                duplicate_routes.append((index, check))
 
         # Only a *write* disposition's `destination` may ever authorize a
         # changed memory file -- a PROVISIONAL/REJECTED/SKIPPED_DUP decision
@@ -1427,6 +1464,14 @@ def validate_run(
         "## Dispositions", "",
     ]
     report.extend(f"- {item.get('disposition')}: {item.get('claim')} -> {item.get('destination') or 'n/a'}" for item in decisions)
+    if duplicate_routes:
+        report.extend(["", "## Confirmed global duplicate routes", ""])
+        for index, check in duplicate_routes:
+            report.extend([
+                f"- Decision {index}, task: {check['trigger']}",
+                f"  - AGENTS.md: {check['map_line']}",
+                f"  - {check['rule_file']}: {check['rule_line']}",
+            ])
     atomic_write(run_dir / "report.md", ("\n".join(report) + "\n").encode())
 
     passed = not errors

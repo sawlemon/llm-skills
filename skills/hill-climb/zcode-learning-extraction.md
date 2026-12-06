@@ -1,4 +1,4 @@
-# Bi-daily ZCode Learning Extraction → Global Memory (v6, ZCode)
+# Bi-daily ZCode Learning Extraction → Global Memory (v7, ZCode)
 
 You are auditing **ZCode** session transcripts to extract **durable, reusable
 learnings** and merge them into the global memory, which is organized as a **map plus a
@@ -30,9 +30,9 @@ Three ideas govern everything here:
   crowds out the task and rots into stale rules.
 - **Progressive disclosure.** The agent starts from a small, stable entry point (the map)
   and is told *where to look next*. Detail lives in deeper docs, read on demand.
-- **What the agent can't see doesn't exist.** Every learning must live in a versioned
-  file (markdown). If it isn't written down here, it's invisible to future sessions — so
-  write the *right* things, in the *right* place, and no filler.
+- **Stored is not the same as usable.** Write durable guidance in Markdown. Check that
+  a fresh session can find the rule *before* it makes the decision the user keeps correcting.
+  Neither a ledger entry nor optional memory recall makes a rule visible.
 
 There is **no quota**. Zero merges is a correct, successful run when nothing durable
 happened. Fewer, sharper, well-evidenced learnings beat more, weaker ones — always.
@@ -84,10 +84,10 @@ copied verbatim to the deployed path above — see "Deployment notes.")
    substitutes an empty automation-exclusion set, which would let automation output leak
    into the map/docs undetected. A live target standing behind a symlink (dangling or
    not) is never silently skipped from the baseline either — it's a hard error.
-2. Read only `run_dir/normalized_sessions.jsonl` (the normalized, evidence-hashed
-   transcripts) and `run_dir/staging/AGENTS.md` + `run_dir/staging/docs/**` (the current
-   live memory, copied for you). Apply Steps 1–6 below entirely against these staged
-   files — never touch `~/.zcode/AGENTS.md` or `~/.zcode/docs/**` directly. Each
+2. Use the manifest, `run_dir/normalized_sessions.jsonl` (the normalized, evidence-hashed
+   transcripts), and the staged map, docs, and ledger. The ledger can help identify
+   repeat misses, but is not behavioral guidance or decision-eligible evidence.
+   Apply Steps 1–6 below against these artifacts, never the live map or docs. Each
    normalized event carries `is_new`: a message with no timestamp, or one that falls
    outside `(lower_bound, upper_bound]`, is `is_new: false` — it may still inform your
    read of the session as context, but the validator rejects it as decision evidence.
@@ -104,6 +104,14 @@ copied verbatim to the deployed path above — see "Deployment notes.")
      `docs/index.md`, `docs/projects/index.md`, or `docs/projects/<project>/index.md`;
      never an arbitrary content doc, which must be its own primary write decision), and
      "evidence": [{"session_id", "event_timestamp", "event_sha256"}, …], "reason"}`.
+     For a confirmed global `SKIPPED_DUP`, also include
+     `"retrieval_check": {"trigger", "rule_file", "map_line", "rule_line"}`. `trigger` is
+     a concrete fresh-session task stated without prompting the answer. `rule_file` is
+     `AGENTS.md` or an existing global `docs/` file. `map_line` is the exact full map
+     bullet that answers the task or sends the agent to that doc before acting;
+     `rule_line` is one exact line in `rule_file` containing the operative guidance.
+     If the rule is in the map, cite the same line in both fields. This is a read-only
+     citation, not a destination. See Step 5 for the behavioral check.
      Every decision needs a **nonempty** `evidence` array, and each entry must exactly
      match one real event from `normalized_sessions.jsonl` (its `session_id`,
      `event_sha256`, and — when you include it — `event_timestamp`) and be
@@ -256,28 +264,30 @@ copied verbatim to the deployed path above — see "Deployment notes.")
 ```
 
 **`AGENTS.md` contains only two things and nothing else:**
-1. **Always-on rules** — a *short* list (aim ≤ ~25 lines) of universal, high-frequency,
-   high-cost-if-wrong rules, one line each. These are the things worth spending permanent
-   context on in every session.
-2. **Index / where-to-look** — one pointer per docs file, each with a *trigger*:
-   `- Coding conventions → docs/coding-preferences.md  (consult before writing code)`.
-   The trigger tells the agent *when* to open it. This is the progressive-disclosure hinge.
+1. **Always-on rules**: a short list of standing defaults and decision rules, one line
+   each. A rule can be global without applying to every task: name the situation that
+   activates it (for example, choosing a browser on the user's Mac).
+2. **Index / where-to-look**: pointers with explicit triggers that tell the agent what
+   to open *before* it acts. A generic category label isn't enough if the triggering
+   task would not lead a fresh session to that file.
 
-Everything else — the bulk of learnings — lives in the matching `docs/` file, not in the
-map. The map only needs a pointer to the *category*, which usually already exists.
+Keep explanations, paths, compatibility notes, and procedures in `docs/` rather than
+copying them into the map.
 
 ---
 
 ## Placement rule (map vs. doc) — apply to every learning that will be written
 
-- Put a learning in the **always-on map** only if **all** are true: it applies to nearly
-  every session; it fits in one line; and getting it wrong is expensive. Keep this set
-  deliberately small.
-- Otherwise → append it to the appropriate **`docs/` file** and make sure the map has a
-  pointer to that file's category (add the pointer if missing).
-- **The ≤100-line cap is inviolable.** If adding to the map would exceed it, **demote**
-  the least-universal current always-on line(s) into their `docs/` file and rely on the
-  pointer. The map never grows past a map.
+- Put a confirmed cross-project default in the **always-on map** when it can be stated
+  in one line, affects a decision made before doc lookup, and misses cause repeated
+  corrections or meaningful rework. An explicit user instruction to put a confirmed
+  global rule in the map also qualifies. Do not require it to apply to nearly every session.
+- Otherwise keep the rule in the appropriate **`docs/` file**, with a map trigger that
+  names the task and tells the agent to read it before acting. Strengthen a weak trigger
+  rather than copying the whole rule when lookup is enough. Keep project-local rules local.
+- **100 lines is a ceiling, not a target.** Leave room for rules that earn it. If over the
+  cap, consolidate or move lower-impact detail to docs with a working trigger; do not
+  demote a proven point-of-use default just because it applies to a specific kind of task.
 
 ---
 
@@ -457,16 +467,31 @@ Edit **`run_dir/staging/AGENTS.md`** and **`run_dir/staging/docs/**`** — never
 `~/.zcode` paths. For each candidate, apply the **placement rule**, then classify against
 the existing staged content and act as a discrete, described, revertable change:
 
-- **Duplicate** (already captured anywhere, even if worded differently) → skip; note it
-  (`disposition: SKIPPED_DUP`).
-- **Refinement** (adds scope to an existing entry) → edit that entry in place
-  (`disposition: REFINED`).
+- **Duplicate** (`SKIPPED_DUP`): skip only when the rule is current, unambiguous, and
+  reachable before the decision point. For a confirmed global rule, start with the map
+  and a concrete task that does not state the answer. Follow only instructions the task
+  actually triggers. Record the route in `retrieval_check`. Search the applicable staged
+  guides for older or conflicting wording before skipping. Ledger history can show that
+  a miss recurred across runs, but cannot replace eligible evidence. A repeated mention
+  is not necessarily a repeated miss; distinguish a real correction from a reminder.
+- **Refinement** (`REFINED`): fix an existing rule's wording, placement, or lookup
+  trigger. If a correction recurs and the expected choice is buried in docs, consolidate
+  it into one scoped map line when the placement rule calls for it. Keep supporting
+  details in the relevant doc and replace competing defaults with links. Give each
+  substantively changed content doc its own primary write decision and real evidence.
 - **Contradiction / supersession** (preference changed, path moved, tool swapped) →
   **replace** the old entry wherever it lives; don't keep both versions
   (`disposition: SUPERSEDED`).
 - **Genuinely new** → write it to its placed location (map *or* docs file)
   (`disposition: WROTE_MAP`/`WROTE_DOC`); if it's a new docs file, add it to
   `docs/index.md` **and** add a pointer in the map.
+
+**Fresh-session example:** The user asks whether a browser extension will work on their
+Mac, without naming a browser. If the map only links to an environment guide for SSH
+and host details, a browser preference buried there is not a duplicate. After repeated
+wrong-browser corrections, put the actual Mac browser in the map and keep extension
+compatibility details in the guide. An explicitly requested test in another browser
+still uses that browser. A one-off extension workaround stays in the guide or project.
 
 Tag new/changed entries with a trailing `(updated YYYY-MM-DD)`. Every write disposition
 needs a `destination` in `decisions.jsonl` that matches the staged file you changed — the
@@ -479,9 +504,8 @@ validator rejects a memory change that no decision references.
 Run this every time against the **staged** files; it's what keeps the map a map and the
 docs trustworthy:
 
-- **Enforce the ≤100-line map cap.** Count `staging/AGENTS.md` lines. If over, demote the
-  least-universal always-on rules into their `docs/` file (relying on the pointer) until
-  it fits. The validator hard-rejects a commit over the cap.
+- **Enforce the ≤100-line map cap.** Count `staging/AGENTS.md` lines. If over, apply the
+  placement rule's consolidation guidance. The validator hard-rejects a commit over the cap.
 - **Consolidate.** Merge redundant entries; remove superseded ones **by editing them out
   of the staged file that contains them** — the runner rejects a staged file that
   disappears entirely (see the Guardrails note on deletions), so a doc is trimmed down to
@@ -531,8 +555,12 @@ machine-checkable audit trail.
 Run `validate --run-id <id>` and read `report.md` / `diff.patch` in `run_dir`. The
 validator checks, among other things:
 - `AGENTS.md` is **≤ 100 lines** and every map pointer resolves to a staged file.
-- Every `decisions.jsonl` record has valid evidence hashes, a valid destination under
-  `docs/` (project-scoped facts under `docs/projects/`), and no secret-like value.
+- A confirmed global `SKIPPED_DUP` cites exact staged lines in the map and rule file,
+  with a direct map pointer for a doc-based rule. Verify the report's task can actually
+  follow that route without prior knowledge; literal citation checks cannot judge meaning.
+- Every `decisions.jsonl` record has valid evidence hashes, valid write destinations
+  (`AGENTS.md` or under `docs/`, project-scoped writes under `docs/projects/`), and no
+  secret-like value.
 - Every discovered session appears exactly once in `session_dispositions.jsonl` with an
   allowed `status`, and every `contributed` session is cited by some decision's evidence.
 - Live memory has not changed since `prepare` (no stale-baseline race).
@@ -567,7 +595,8 @@ run.
 ---
 
 ## Guardrails
-- **Map ≤ 100 lines, always.** If it won't fit, demote to docs — never grow the map.
+- **Map ≤ 100 lines, always.** Grow it for qualifying rules while there is room. If it
+  won't fit, consolidate or move lower-impact detail to docs with a task trigger.
 - **No quota; padding is the worst outcome.** An empty run is a correct run.
 - Everything durable must live in a file — if the agent can't see it, it doesn't exist.
 - The session DB is **read-only** (`?mode=ro` + `PRAGMA query_only`); the runner never
@@ -923,4 +952,6 @@ the model.
   *and* structured schedule rule, its enabled/recurring/active flags, its wrapper
   prompt's provenance flags and non-injection declaration, and the deployed extraction
   prompt's and runner's content hashes, so scheduler or file drift is caught before it
-  silently breaks or skips a scheduled run.
+  silently breaks or skips a scheduled run. v7 treats recurring misses as a visibility
+  problem, allows short task-triggered defaults in the map, and validates cited routes
+  for confirmed global duplicates.
