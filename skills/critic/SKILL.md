@@ -35,7 +35,7 @@ Review the work without changing it. Judge evidence, not effort or intent.
 
 ## Require visual evidence when presentation matters
 
-- For websites and web applications, use Browser Use to load the rendered interface, exercise important interactions and states, and inspect relevant viewport sizes. Source inspection alone is insufficient.
+- For websites and web applications, use the built-in native browser of the harness you are running in (for example, OpenCode's built-in browser when running in OpenCode) to load the rendered interface, exercise important interactions and states, and inspect relevant viewport sizes. Source inspection alone is insufficient.
 - For PDF, DOCX, slides, spreadsheets, and similar documents, open or render the deliverable, inspect every page, slide, or sheet at overview level, then inspect questionable parts at full size. Extracted text alone is insufficient.
 - For writing and prompts, visual inspection is unnecessary when plain text is the deliverable. Inspect the rendering when typography, pagination, tables, layout, or presentation affects quality.
 - For non-interface code, configuration, scripts, and plain text, use source evidence and deterministic checks unless their output has a material visual component.
