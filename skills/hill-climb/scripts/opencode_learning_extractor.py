@@ -2211,6 +2211,7 @@ def cmd_check_deployment(args: argparse.Namespace) -> int:
     runner_path = Path(args.runner_path).expanduser() if getattr(args, "runner_path", None) else home / "self-improve" / "opencode_learning_extractor.py"
     launcher_path = Path(args.launcher_path).expanduser() if getattr(args, "launcher_path", None) else home / "self-improve" / "run-hill-climb.sh"
     agent_path = Path(args.agent_path).expanduser() if getattr(args, "agent_path", None) else home / "agents" / f"{HILL_CLIMB_AGENT}.md"
+    session_id = ""
 
     if not db_path.exists():
         errors.append(f"scheduler database not found: {db_path}")
@@ -2224,7 +2225,7 @@ def cmd_check_deployment(args: argparse.Namespace) -> int:
             row = None
             try:
                 row = con.execute(
-                    "SELECT trigger, action, status FROM automation WHERE id = ?",
+                    "SELECT session_id, trigger, action, status FROM automation WHERE id = ?",
                     (args.automation_id,),
                 ).fetchone()
             except sqlite3.Error as exc:
@@ -2234,9 +2235,11 @@ def cmd_check_deployment(args: argparse.Namespace) -> int:
             if row is None:
                 errors.append(f"automation {args.automation_id!r} not found in scheduler database")
             else:
-                trigger_raw, action_raw, status = row
+                session_id, trigger_raw, action_raw, status = row
                 trigger = _load_json(trigger_raw) or {}
                 action = _load_json(action_raw) or {}
+                if not session_id:
+                    errors.append("automation has no anchor session")
                 if trigger.get("type") != "cron":
                     errors.append(f"scheduler trigger is not a cron trigger: {trigger.get('type')!r}")
                 if trigger.get("cron") != args.cron:
@@ -2254,26 +2257,27 @@ def cmd_check_deployment(args: argparse.Namespace) -> int:
         launcher = launcher_path.read_text(errors="replace")
         if not os.access(launcher_path, os.X_OK):
             errors.append("deployed launcher is not executable")
-        for needle, label in (
+        checks = [
             (f"--automation-id {args.automation_id}", "--automation-id flag"),
-            (f"--model-id {args.model_id}", "--model-id flag"),
+            ("--model-id ", "--model-id flag"),
             (f"--agent {HILL_CLIMB_AGENT}", "--agent flag"),
             (HILL_CLIMB_MARK, "hill-climb run marker"),
             (DEPLOYED_PROMPT_ABS_PATH, "deployed extraction-prompt path"),
             (DEPLOYED_RUNNER_ABS_PATH, "deployed runner path"),
             ("file tools are explicitly allowed inside the printed run directory", "explicit run-directory file-tool permission"),
-        ):
+        ]
+        if session_id:
+            checks.append((f'SESSION_ID="{session_id}"', "persistent session id"))
+        if "--session \"$SESSION_ID\"" not in launcher:
+            errors.append("launcher does not pin a persistent session")
+        for needle, label in checks:
             if needle not in launcher:
                 errors.append(f"launcher is missing its {label}")
-        if "--model " + str(args.model_id) not in launcher and f"/{args.model_id}" not in launcher:
-            errors.append("launcher does not pin the expected model")
+        if re.search(r"(?<![\w-])--model(?=[\s=])", launcher):
+            errors.append("launcher passes a --model override; the session's selected model must be used instead")
 
     if not agent_path.exists():
         errors.append(f"hill-climb agent definition not found: {agent_path}")
-    else:
-        agent_text = agent_path.read_text(errors="replace")
-        if str(args.model_id) not in agent_text:
-            errors.append(f"hill-climb agent does not pin model {args.model_id!r}")
 
     deployed_prompt_sha256 = ""
     if not prompt_path.exists():
@@ -2308,6 +2312,7 @@ def cmd_check_deployment(args: argparse.Namespace) -> int:
         "deployed_runner_path": str(runner_path),
         "deployed_runner_sha256": deployed_runner_sha256,
         "launcher_path": str(launcher_path),
+        "anchor_session": session_id,
     }
     print(json.dumps(result))
     return 0 if ok else 1
@@ -2380,7 +2385,7 @@ def parser() -> argparse.ArgumentParser:
     checkdep = sub.add_parser("check-deployment", description="Read-only check of the deployed OpenCode automation, launcher, agent, extraction prompt, and runner copy.")
     checkdep.add_argument("--db-path")
     checkdep.add_argument("--automation-id", required=True)
-    checkdep.add_argument("--model-id", required=True)
+    checkdep.add_argument("--model-id", default="")
     checkdep.add_argument("--cron", required=True)
     checkdep.add_argument("--prompt-path")
     checkdep.add_argument("--runner-path")

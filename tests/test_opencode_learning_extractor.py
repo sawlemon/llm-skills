@@ -2654,6 +2654,7 @@ class OpencodeExtractorTests(unittest.TestCase):
 
     DEPLOYED_AUTOMATION_ID = "aut_test0000000000000000000"
     DEPLOYED_MODEL_ID = "gpt-6.3-astra"
+    DEPLOYED_SESSION_ID = "ses_testanchor000000000000"
     DEPLOYED_CRON = "0 20 */2 * *"
     DEPLOYED_PROMPT_BODY = (
         "# Bi-daily OpenCode Learning Extraction\n\n"
@@ -2664,9 +2665,9 @@ class OpencodeExtractorTests(unittest.TestCase):
         return (
             "#!/bin/sh\n"
             f"# <hill-climb-run> --automation-id {self.DEPLOYED_AUTOMATION_ID}\n"
-            f"opencode-cli run --agent hill-climb --model cliproxy/{self.DEPLOYED_MODEL_ID} "
-            f"--model-id {self.DEPLOYED_MODEL_ID} "
-            f"'{ext.DEPLOYED_PROMPT_ABS_PATH} {ext.DEPLOYED_RUNNER_ABS_PATH} "
+            f'SESSION_ID="{self.DEPLOYED_SESSION_ID}"\n'
+            f"opencode-cli run --session \"$SESSION_ID\" --agent hill-climb --auto "
+            f"'--model-id __MODEL_ID__ {ext.DEPLOYED_PROMPT_ABS_PATH} {ext.DEPLOYED_RUNNER_ABS_PATH} "
             "file tools are explicitly allowed inside the printed run directory'\n"
         )
 
@@ -2677,8 +2678,8 @@ class OpencodeExtractorTests(unittest.TestCase):
         launcher = self.ws.home / "self-improve" / "run-hill-climb.sh"
         con = create_session_db(db)
         con.execute(
-            "INSERT INTO automation (id, session_id, trigger, action, status) VALUES (?, NULL, ?, ?, 'active')",
-            (self.DEPLOYED_AUTOMATION_ID,
+            "INSERT INTO automation (id, session_id, trigger, action, status) VALUES (?, ?, ?, ?, 'active')",
+            (self.DEPLOYED_AUTOMATION_ID, self.DEPLOYED_SESSION_ID,
              json.dumps({"type": "cron", "cron": self.DEPLOYED_CRON}),
              json.dumps({"type": "shell", "command": f"/bin/sh {launcher}"})),
         )
@@ -2736,7 +2737,10 @@ class OpencodeExtractorTests(unittest.TestCase):
                 fx.db, "UPDATE automation SET action = ?", (json.dumps({"type": "prompt", "prompt": "x"}),))),
             ("action does not invoke launcher", lambda fx: scheduler_row_update(
                 fx.db, "UPDATE automation SET action = ?", (json.dumps({"type": "shell", "command": "true"}),))),
-            ("launcher missing model flag", lambda fx: edit_launcher(fx, f"--model-id {self.DEPLOYED_MODEL_ID}", "")),
+            ("launcher missing model-id flag", lambda fx: edit_launcher(fx, "--model-id ", "")),
+            ("launcher hardcodes model", lambda fx: edit_launcher(fx, "--auto ", "--auto --model cliproxy/gpt-6.3-astra ")),
+            ("launcher missing session id", lambda fx: edit_launcher(fx, f'SESSION_ID="{self.DEPLOYED_SESSION_ID}"', 'SESSION_ID=""')),
+            ("launcher missing session flag", lambda fx: edit_launcher(fx, '--session "$SESSION_ID" ', "")),
             ("launcher missing automation id", lambda fx: edit_launcher(fx, f"--automation-id {self.DEPLOYED_AUTOMATION_ID}", "")),
             ("launcher missing agent", lambda fx: edit_launcher(fx, "--agent hill-climb", "--agent build")),
             ("launcher missing marker", lambda fx: edit_launcher(fx, "<hill-climb-run>", "")),
@@ -2746,7 +2750,6 @@ class OpencodeExtractorTests(unittest.TestCase):
                 fx, "file tools are explicitly allowed inside the printed run directory", "no file tools")),
             ("launcher not executable", lambda fx: fx.launcher.chmod(0o644)),
             ("launcher missing", lambda fx: fx.launcher.unlink()),
-            ("agent wrong model", lambda fx: fx.agent.write_text("---\nmodel: cliproxy/other\n---\n")),
             ("agent missing", lambda fx: fx.agent.unlink()),
             ("deployed prompt lost context boundary", lambda fx: fx.prompt.write_text("# prompt\n")),
             ("deployed prompt missing", lambda fx: fx.prompt.unlink()),

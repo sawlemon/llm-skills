@@ -5,18 +5,24 @@
 # runs the job in a detached worker so the automation's shell timeout never cuts
 # the model run short.
 #
-# Session hygiene: each run gets its own session, created already archived so it
-# never shows up in the session list. When the run ends, the full transcript is
-# exported to logs/ and the session is deleted. If the export fails, the archived
-# session is kept so nothing is lost. Only the newest $KEEP_LOGS runs' logs stay.
+# All runs happen in one persistent, visible session (the automation's anchor
+# session, renamed "self-improve hill-climb"). Change the model on that session
+# in OpenCode and the next run uses it: the launcher never passes a model
+# override, so the session's selected model wins (the hidden hill-climb agent's
+# model is only the fallback while the session has none selected).
 #
-# The automation-id placeholder in MESSAGE is replaced with the real id at deploy time.
+# Older disposable per-run sessions (titled "<hill-climb-run> <stamp>") are
+# archived; any still archived after 24 hours are exported to logs/ and deleted.
+# Logs and exported transcripts of the newest $KEEP_LOGS runs are kept.
+#
+# __AUTOMATION_ID__ and __SESSION_ID__ are replaced with the real ids at deploy time.
 # `opencode_learning_extractor.py check-deployment` verifies the literal flags below.
 set -eu
 
 SELF="/Users/sala/.config/opencode/self-improve"
 RUNNER="/Users/sala/.config/opencode/self-improve/opencode_learning_extractor.py"
 PROMPT="/Users/sala/.config/opencode/self-improve/learning-extraction-v1.md"
+SESSION_ID="__SESSION_ID__"
 KEEP_LOGS=10
 
 OC=""
@@ -37,13 +43,12 @@ done
 mkdir -p "$SELF/logs"
 STAMP="$(date +%Y%m%dT%H%M%S)"
 LOG="$SELF/logs/hill-climb-$STAMP.log"
-EXPORT="$SELF/logs/hill-climb-$STAMP.session.json"
 
-MESSAGE=$(cat <<'EOF'
+MESSAGE_TEMPLATE=$(cat <<'EOF'
 <hill-climb-run>
 Execute the OpenCode learning extraction defined in /Users/sala/.config/opencode/self-improve/learning-extraction-v1.md. Read that file in full first, then follow it exactly.
 
-Use `python3 /Users/sala/.config/opencode/self-improve/opencode_learning_extractor.py` (this exact absolute path) for all database access, checkpoint changes, backups, validation, recovery, and live-memory writes. Run `prepare` first with these flags: --automation-id __AUTOMATION_ID__ --model-id gpt-6.3-astra --prompt-file /Users/sala/.config/opencode/self-improve/learning-extraction-v1.md
+Use `python3 /Users/sala/.config/opencode/self-improve/opencode_learning_extractor.py` (this exact absolute path) for all database access, checkpoint changes, backups, validation, recovery, and live-memory writes. Run `prepare` first with these flags: --automation-id __AUTOMATION_ID__ --model-id __MODEL_ID__ --prompt-file /Users/sala/.config/opencode/self-improve/learning-extraction-v1.md
 
 After `prepare`, file tools are explicitly allowed inside the printed run directory to read manifest.json, normalized_sessions.jsonl, and staged memory; write decisions.jsonl and session_dispositions.jsonl; and edit only files under staging/. Use the read/write/edit tools for files; shell is only for the runner. Never edit runner-generated metadata or anything under /Users/sala/.config/opencode/self-improve/extraction-control/. Then run `validate` and `commit`.
 
@@ -52,27 +57,68 @@ Never edit /Users/sala/.config/opencode/AGENTS.md, /Users/sala/.config/opencode/
 EOF
 )
 
+# Model currently selected on the persistent session (fallback: agent default).
+session_model_id() {
+  "$OC" api get "/api/session/$SESSION_ID" 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+try:
+    session = json.load(sys.stdin).get("data") or {}
+    model = session.get("model") or {}
+    print(model.get("id") or "agent-default")
+except Exception:
+    print("agent-default")
+'
+}
+
+# Delete archived disposable run sessions older than 24 hours.
+cleanup_old_run_sessions() {
+  "$OC" api get "/api/session?archived=true&limit=200" 2>/dev/null | /usr/bin/python3 -c '
+import json, os, subprocess, sys, time
+oc, keep_session, self_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+cutoff = int(time.time() * 1000) - 24 * 3600 * 1000
+try:
+    rows = json.load(sys.stdin).get("data", [])
+except Exception:
+    rows = []
+for session in rows:
+    sid = session.get("id")
+    title = session.get("title") or ""
+    if not sid or sid == keep_session or not title.startswith("<hill-climb-run> "):
+        continue
+    updated = (session.get("time") or {}).get("updated") or 0
+    if not updated or updated >= cutoff:
+        continue
+    export = os.path.join(self_dir, "logs", "hill-climb-old-" + sid + ".session.json")
+    try:
+        with open(export, "wb") as fh:
+            subprocess.run([oc, "session", "export", sid], stdout=fh, stderr=subprocess.DEVNULL, check=True)
+        if os.path.getsize(export) == 0:
+            os.remove(export)
+            continue
+    except Exception:
+        try:
+            os.remove(export)
+        except OSError:
+            pass
+        continue
+    if subprocess.run([oc, "session", "delete", sid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        print("hill-climb: retired archived session", sid, "transcript", export)
+' "$OC" "$SESSION_ID" "$SELF"
+}
+
 worker() {
   echo "hill-climb: run $STAMP started $(date)"
-  # Create the session up front, archived, so it never appears in the session list.
-  SID=$("$OC" api post /api/session --data "{\"title\":\"<hill-climb-run> $STAMP\",\"agent\":\"hill-climb\",\"location\":{\"directory\":\"$SELF\"}}" \
-    | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
-  "$OC" api patch "/api/session/$SID" --data '{"archived":true}' >/dev/null
-  echo "hill-climb: session $SID (archived)"
+  MODEL_ID="$(session_model_id)"
+  echo "hill-climb: session $SESSION_ID model $MODEL_ID"
+  MESSAGE=$(printf '%s' "$MESSAGE_TEMPLATE" | sed "s|__MODEL_ID__|$MODEL_ID|")
 
   status=0
-  "$OC" run --session "$SID" --agent hill-climb --model "cliproxy/gpt-6.3-astra#medium" --auto "$MESSAGE" || status=$?
+  "$OC" run --session "$SESSION_ID" --agent hill-climb --auto "$MESSAGE" || status=$?
   echo "hill-climb: run exited $status at $(date)"
 
-  # Keep the full transcript on disk, then remove the session from OpenCode.
-  if "$OC" session export "$SID" >"$EXPORT" 2>/dev/null && [ -s "$EXPORT" ]; then
-    "$OC" session delete "$SID" && echo "hill-climb: transcript saved to $EXPORT; session deleted"
-  else
-    rm -f "$EXPORT"
-    echo "hill-climb: export failed; keeping archived session $SID" >&2
-  fi
+  cleanup_old_run_sessions
 
-  # Retention: newest $KEEP_LOGS runs' log + transcript files.
+  # Retention: newest $KEEP_LOGS runs' logs (and their transcript exports).
   ls -1t "$SELF"/logs/hill-climb-*.log 2>/dev/null | tail -n +$((KEEP_LOGS + 1)) | while read -r old; do
     rm -f "$old" "${old%.log}.session.json"
   done
