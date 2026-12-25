@@ -46,6 +46,13 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(EXTRACTION_SCHEMA["additionalProperties"] is False)
         fact_schema = EXTRACTION_SCHEMA["properties"]["facts"]["items"]
         self.assertEqual(fact_schema["additionalProperties"], False)
+        causal = fact_schema["properties"]["causal_relations"]["anyOf"][0]["items"]
+        self.assertEqual(causal["additionalProperties"], False)
+        self.assertEqual(causal["required"], ["target_index", "relation_type"])
+
+    def test_max_tokens_override(self):
+        payload = build_chat_request("SYS", "content", "m", None, "2026-08-30", max_tokens=16000)
+        self.assertEqual(payload["max_tokens"], 16000)
 
 
 class ClientTests(unittest.TestCase):

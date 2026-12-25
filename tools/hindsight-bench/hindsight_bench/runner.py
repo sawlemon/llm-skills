@@ -102,8 +102,8 @@ def _case(suite, case_id, status, metrics=None, criteria=None, error=None, error
 # Retain suites
 # ---------------------------------------------------------------------------
 
-def _chat_extract(client, system_prompt, content, model, reasoning, timeout):
-    payload = build_chat_request(system_prompt, content, model, reasoning, TIMESTAMP)
+def _chat_extract(client, system_prompt, content, model, reasoning, timeout, max_tokens=4000):
+    payload = build_chat_request(system_prompt, content, model, reasoning, TIMESTAMP, max_tokens=max_tokens)
     response = client.chat(payload)
     row = {"elapsed_s": round(response["elapsed_s"], 4), "status": response["status"], "ok": response["ok"]}
     if not response["ok"]:
@@ -179,12 +179,27 @@ def _run_retain_cases(config, system_prompt, fixture_name, golden_name, section)
 
     for model_config in configs:
         latencies, fact_counts, criteria_counts = [], [], []
+        usage_totals = {
+            "calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "reasoning_tokens": 0,
+            "billed_cost_usd": 0.0,
+        }
         statuses = []
         for _ in range(config.runs):
             if hindsight is not None:
                 row, facts = _server_extract(hindsight, content)
             else:
-                row, facts = _chat_extract(client, system_prompt, content, model_config["model"], model_config.get("reasoning"), config.timeout)
+                row, facts = _chat_extract(
+                    client,
+                    system_prompt,
+                    content,
+                    model_config["model"],
+                    model_config.get("reasoning"),
+                    config.timeout,
+                    max_tokens=model_config.get("max_tokens", 4000),
+                )
             if not row["ok"]:
                 error = row.get("error", "")
                 if "reasoning is mandatory" in error.lower():
@@ -194,6 +209,15 @@ def _run_retain_cases(config, system_prompt, fixture_name, golden_name, section)
                     break
                 statuses.append("error")
                 continue
+            usage = row.get("usage") or {}
+            details = usage.get("completion_tokens_details") or {}
+            usage_totals["calls"] += 1
+            usage_totals["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
+            usage_totals["completion_tokens"] += int(usage.get("completion_tokens") or 0)
+            usage_totals["reasoning_tokens"] += int(details.get("reasoning_tokens") or 0)
+            cost = usage.get("cost")
+            if isinstance(cost, (int, float)):
+                usage_totals["billed_cost_usd"] += cost
             evaluation = _eval(facts or [], golden[section]["case"])
             latencies.append(row["elapsed_s"])
             fact_counts.append(len(facts or []))
@@ -201,6 +225,7 @@ def _run_retain_cases(config, system_prompt, fixture_name, golden_name, section)
             statuses.append("pass" if evaluation["passed"] else "fail")
         if statuses and all(s == "skip" for s in statuses):
             continue
+        usage_totals["billed_cost_usd"] = round(usage_totals["billed_cost_usd"], 6)
         cases.append(
             _case(
                 section.replace("_", "-"),
@@ -210,6 +235,7 @@ def _run_retain_cases(config, system_prompt, fixture_name, golden_name, section)
                     "latency_s": summarize(latencies),
                     "facts": summarize([float(n) for n in fact_counts]),
                     "criteria_passed": criteria_counts,
+                    "usage": usage_totals,
                 },
             )
         )
