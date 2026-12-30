@@ -54,7 +54,7 @@ Point a tool's system prompt at a `skills/*/SKILL.md` file to apply that behavio
   impact. It requires rendered inspection for work whose presentation or interaction affects quality and
   refuses to score when required visual evidence is unavailable.
 - **`bigbrain/`** — an explicitly invoked OpenCode supervisor mode (@bigbrain): the main model plans,
-  delegates, and reviews while DeepSeek worker subagents (cliproxy/opencode-go/deepseek-v4.1-flash via
+  delegates, and reviews while worker subagents (cliproxy/opencode-go/muse-ember-1.1#max via
   CLIProxyAPI) complete the tasks. Ships the worker agent definition in `opencode/deepseek.md`, deployed
   to `~/.config/opencode/agents/deepseek.md` and exposed to OpenCode through a skills-source symlink.
 
