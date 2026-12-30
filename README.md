@@ -11,6 +11,7 @@ Reusable LLM skills (`skills/`) — system-prompt definitions injected into LLM 
 
 ```
 skills/
+  bigbrain/SKILL.md
   critic/SKILL.md
   grill-me/SKILL.md
   grilling/SKILL.md
@@ -52,6 +53,10 @@ Point a tool's system prompt at a `skills/*/SKILL.md` file to apply that behavio
   Scores professional readiness out of 10 and returns only evidence-backed improvements, ordered by
   impact. It requires rendered inspection for work whose presentation or interaction affects quality and
   refuses to score when required visual evidence is unavailable.
+- **`bigbrain/`** — an explicitly invoked OpenCode supervisor mode (@bigbrain): the main model plans,
+  delegates, and reviews while DeepSeek worker subagents (cliproxy/opencode-go/deepseek-v4.1-flash via
+  CLIProxyAPI) complete the tasks. Ships the worker agent definition in `opencode/deepseek.md`, deployed
+  to `~/.config/opencode/agents/deepseek.md` and exposed to OpenCode through a skills-source symlink.
 
 ## Hindsight benchmark suite
 
