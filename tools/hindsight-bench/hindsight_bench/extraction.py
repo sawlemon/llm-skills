@@ -22,7 +22,23 @@ FACT_PROPERTIES: dict[str, Any] = {
     "occurred_end": {"anyOf": [{"type": "string"}, {"type": "null"}]},
     "fact_type": {"type": "string", "enum": ["world", "assistant"]},
     "entities": {"type": "array", "items": {"type": "string"}},
-    "causal_relations": {"anyOf": [{"type": "array", "items": {"type": "object"}}, {"type": "null"}]},
+    "causal_relations": {
+        "anyOf": [
+            {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "target_index": {"type": "integer"},
+                        "relation_type": {"type": "string", "enum": ["caused_by"]},
+                    },
+                    "required": ["target_index", "relation_type"],
+                    "additionalProperties": False,
+                },
+            },
+            {"type": "null"},
+        ]
+    },
 }
 
 EXTRACTION_SCHEMA: dict[str, Any] = {
